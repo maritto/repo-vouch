@@ -1,0 +1,7 @@
+bin/
+dist/
+.git/
+*.test
+*.out
+.env
+.env.*

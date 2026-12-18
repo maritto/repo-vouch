@@ -1,0 +1,13 @@
+**/bin/
+**/obj/
+**/*.db
+**/*.db-shm
+**/*.db-wal
+tests/
+.git/
+.vs/
+.vscode/
+.idea/
+*.md
+.env
+.env.*

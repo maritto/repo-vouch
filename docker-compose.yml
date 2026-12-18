@@ -1,0 +1,136 @@
+# RepoVouch server: PostgreSQL + repovouch-api + repovouch-web + remote repovouch-mcp.
+#
+#   cp repovouch-api/.env.example .env     # then edit at least POSTGRES_PASSWORD
+#   docker compose up -d --build
+#   docker compose exec api repovouch-api token create --name ops-admin --scope admin
+#
+# The website (and, through its reverse proxy, the API under /api/v1 and the remote MCP under
+# /mcp) is published on http://localhost:${REPOVOUCH_WEB_PORT:-8080}. Put TLS termination in front
+# of it for production.
+# MCP users either connect their MCP client to https://<host>/mcp with their own token
+# ("Authorization: Bearer rvk_...", mcp-api.md section 10), or run repovouch-mcp locally with
+# REPOVOUCH_SERVER_URL pointing at the public URL of the web container.
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-repovouch}
+      POSTGRES_USER: ${POSTGRES_USER:-repovouch}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - backend
+
+  api:
+    build: ./repovouch-api
+    image: repovouch/api:1
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # Every REPOVOUCH_* setting in .env reaches the API (admin.md section 5);
+    # the values under `environment` below take precedence.
+    env_file:
+      - path: ./.env
+        required: false
+    environment:
+      REPOVOUCH_DB_CONNECTION: "Host=db;Database=${POSTGRES_DB:-repovouch};Username=${POSTGRES_USER:-repovouch};Password=${POSTGRES_PASSWORD:-change-me}"
+      REPOVOUCH_INSTANCE_NAME: ${REPOVOUCH_INSTANCE_NAME:-RepoVouch}
+      REPOVOUCH_OPERATOR_CONTACT: ${REPOVOUCH_OPERATOR_CONTACT:-}
+      REPOVOUCH_WEB_BASE_URL: ${REPOVOUCH_WEB_BASE_URL:-http://localhost:8080}
+      # The web container's nginx forwards the real client address in X-Forwarded-For. The API only trusts that
+      # header from these addresses, so this MUST cover the web container, otherwise all anonymous users share
+      # one rate-limit bucket. The `frontend` network below has a fixed subnet for exactly this purpose.
+      REPOVOUCH_TRUSTED_PROXIES: ${REPOVOUCH_FRONTEND_SUBNET:-172.30.240.0/24}
+      REPOVOUCH_GITHUB_TOKEN: ${GITHUB_TOKEN:-}                     # optional, raises GitHub rate limits
+      REPOVOUCH_ANONYMOUS_SUBMISSION: ${REPOVOUCH_ANONYMOUS_SUBMISSION:-proof_of_work}   # open | proof_of_work | disabled
+      # LLM reviewer (admin.md section 5.3). Without ANTHROPIC_API_KEY lookups and reports work, but new checks get
+      # 503 checks_unavailable. The key goes to this container only, never to mcp or web. Empty values use the API defaults.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      REPOVOUCH_LLM_MODEL: ${REPOVOUCH_LLM_MODEL:-}                 # default claude-opus-5-5
+      REPOVOUCH_LLM_EFFORT: ${REPOVOUCH_LLM_EFFORT:-}               # default high
+      REPOVOUCH_LLM_INPUT_BUDGET_TOKENS: ${REPOVOUCH_LLM_INPUT_BUDGET_TOKENS:-}   # default 750000
+      REPOVOUCH_BOOTSTRAP_ADMIN_TOKEN: ${REPOVOUCH_BOOTSTRAP_ADMIN_TOKEN:-}
+      # Several review models (admin.md section 5.4): set REPOVOUCH_LLM_MODELS_FILE=/etc/repovouch/llm-models.json in .env,
+      # uncomment the volume below, and put the key variables the file names (api_key_env) in .env; env_file passes them on.
+    # volumes:
+    #   - ./llm-models.json:/etc/repovouch/llm-models.json:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    # Not published: reached only through the web container. Uncomment for direct access (e.g. MCP without the web).
+    # ports:
+    #   - "127.0.0.1:8081:8080"
+    networks:
+      - backend
+      - frontend
+
+  # Remote (hosted) MCP, reached only through the web container's /mcp proxy (mcp-api.md section 10).
+  # Passthrough auth: every MCP request must carry the user's own "Authorization: Bearer rvk_..."
+  # token, which is forwarded to the API; this container holds no token of its own. It talks to the
+  # API as a token caller, so rate limits are per token and the API needs no extra trusted proxy.
+  # Deliberately no env_file: the API's settings (e.g. the bootstrap admin token, ANTHROPIC_API_KEY) stay out of it.
+  mcp:
+    build: ./repovouch-mcp
+    image: repovouch/mcp:1
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      REPOVOUCH_TRANSPORT: http
+      REPOVOUCH_HTTP_ADDR: "0.0.0.0:8765"
+      REPOVOUCH_MCP_AUTH: passthrough
+      REPOVOUCH_SERVER_URL: "http://api:8080"
+      REPOVOUCH_ALLOW_INSECURE_SERVER_URL: "true"       # plain HTTP on the private backend network only
+      # Public URL of /mcp; its host name is the Host header the MCP accepts (DNS-rebinding protection).
+      REPOVOUCH_MCP_PUBLIC_URL: ${REPOVOUCH_MCP_PUBLIC_URL:-${REPOVOUCH_WEB_BASE_URL:-http://localhost:8080}/mcp}
+      REPOVOUCH_MCP_ALLOWED_HOSTS: ${REPOVOUCH_MCP_ALLOWED_HOSTS:-}   # further accepted host names, comma-separated
+      REPOVOUCH_LOG_LEVEL: ${REPOVOUCH_MCP_LOG_LEVEL:-info}
+    # Not published: reached only through the web container.
+    networks:
+      - backend     # to the API
+      - frontend    # from the web container's /mcp proxy
+
+  web:
+    build: ./repovouch-web
+    image: repovouch/web:1
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+      mcp:
+        condition: service_started
+    environment:
+      REPOVOUCH_API_UPSTREAM: "http://api:8080"   # proxies /api/, /healthz, /readyz: same origin, no CORS
+      REPOVOUCH_API_BASE_URL: ${REPOVOUCH_API_BASE_URL:-/api/v1}
+      REPOVOUCH_WEB_API_TOKEN: ${REPOVOUCH_WEB_API_TOKEN:-}               # proxied token mode for private instances
+      REPOVOUCH_WEB_TRUSTED_PROXIES: ${REPOVOUCH_WEB_TRUSTED_PROXIES:-}   # TLS terminator in front of the web container
+      # Proxies /mcp to the remote MCP (client Authorization forwarded as-is, never the website token).
+      # Set REPOVOUCH_MCP_UPSTREAM= (empty) in .env to switch the /mcp endpoint off.
+      REPOVOUCH_MCP_UPSTREAM: ${REPOVOUCH_MCP_UPSTREAM-http://mcp:8765}
+    ports:
+      - "${REPOVOUCH_WEB_PORT:-8080}:80"
+    networks:
+      - frontend
+
+networks:
+  backend: {}
+  frontend:
+    ipam:
+      config:
+        - subnet: ${REPOVOUCH_FRONTEND_SUBNET:-172.30.240.0/24}
+
+volumes:
+  db-data:

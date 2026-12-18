@@ -1,0 +1,29 @@
+# Build output
+bin/
+obj/
+publish/
+out/
+
+# IDEs
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.swp
+
+# Test results / coverage
+TestResults/
+coverage*/
+*.trx
+
+# Local databases (SQLite dev mode)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# Secrets
+.env
+.env.local
+appsettings.*.local.json

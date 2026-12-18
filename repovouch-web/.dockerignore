@@ -1,0 +1,11 @@
+node_modules
+dist
+out-tsc
+.angular
+coverage
+.vscode
+.idea
+.git
+*.log
+Dockerfile
+.dockerignore

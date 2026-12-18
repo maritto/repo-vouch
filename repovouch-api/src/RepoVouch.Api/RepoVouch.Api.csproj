@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>RepoVouch.Api</RootNamespace>
+    <!-- The executable doubles as the operator CLI: `repovouch-api token create ...` (admin.md section 4). -->
+    <AssemblyName>repovouch-api</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\RepoVouch.Infrastructure\RepoVouch.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="RepoVouch.Api.Tests" />
+  </ItemGroup>
+
+</Project>

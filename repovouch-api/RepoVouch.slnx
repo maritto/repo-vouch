@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/RepoVouch.Api/RepoVouch.Api.csproj" />
+    <Project Path="src/RepoVouch.Core/RepoVouch.Core.csproj" />
+    <Project Path="src/RepoVouch.Infrastructure/RepoVouch.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/RepoVouch.Api.Tests/RepoVouch.Api.Tests.csproj" />
+    <Project Path="tests/RepoVouch.Core.Tests/RepoVouch.Core.Tests.csproj" />
+  </Folder>
+</Solution>
